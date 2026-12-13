@@ -26,11 +26,11 @@ export async function createNoteAction(input: z.infer<typeof noteInput>): Promis
   const d = parsed.data;
   const id = `n_${randomUUID().slice(0, 12)}`;
   const at = nowIso();
-  run(
+  await run(
     "INSERT INTO notes (id, user_id, subject, chapter, title, content, source, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
     id, current.user.id, d.subject, d.chapter, d.title, d.content, d.source, at, at,
   );
-  awardXp(current.user.id, 8, 2);
+  await awardXp(current.user.id, 8, 2);
   revalidatePath("/notes");
   revalidatePath("/dashboard");
   return { ok: true, data: { id }, message: "Note saved." };
@@ -50,9 +50,9 @@ export async function updateNoteAction(input: z.infer<typeof noteUpdate>): Promi
   const parsed = noteUpdate.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
   const d = parsed.data;
-  const note = one<Note>("SELECT id FROM notes WHERE id = ? AND user_id = ?", d.id, current.user.id);
+  const note = await one<Note>("SELECT id FROM notes WHERE id = ? AND user_id = ?", d.id, current.user.id);
   if (!note) return { ok: false, error: "Note not found." };
-  run("UPDATE notes SET title=?, subject=?, chapter=?, content=?, updated_at=? WHERE id=? AND user_id=?", d.title, d.subject, d.chapter, d.content, nowIso(), d.id, current.user.id);
+  await run("UPDATE notes SET title=?, subject=?, chapter=?, content=?, updated_at=? WHERE id=? AND user_id=?", d.title, d.subject, d.chapter, d.content, nowIso(), d.id, current.user.id);
   revalidatePath("/notes");
   return { ok: true, message: "Note updated." };
 }
@@ -60,7 +60,7 @@ export async function updateNoteAction(input: z.infer<typeof noteUpdate>): Promi
 export async function deleteNoteAction(id: string): Promise<ActionResult> {
   const current = await getCurrentUser();
   if (!current) return { ok: false, error: "Session expired." };
-  run("DELETE FROM notes WHERE id = ? AND user_id = ?", id, current.user.id);
+  await run("DELETE FROM notes WHERE id = ? AND user_id = ?", id, current.user.id);
   revalidatePath("/notes");
   revalidatePath("/dashboard");
   return { ok: true };
@@ -77,7 +77,7 @@ export type NoteAssetResult = {
 export async function deriveNoteAssetsAction(noteId: string): Promise<ActionResult<NoteAssetResult>> {
   const current = await getCurrentUser();
   if (!current) return { ok: false, error: "Session expired." };
-  const note = one<Note>("SELECT * FROM notes WHERE id = ? AND user_id = ?", noteId, current.user.id);
+  const note = await one<Note>("SELECT * FROM notes WHERE id = ? AND user_id = ?", noteId, current.user.id);
   if (!note) return { ok: false, error: "Note not found." };
   try {
     const derived = deriveNotes(note.content);
@@ -112,7 +112,7 @@ export async function ocrImageAction(formData: FormData): Promise<ActionResult<{
       error: "Handwriting OCR needs a vision-capable AI provider. Add OPENAI_API_KEY to your .env file (or type the text manually).",
     };
   }
-  const usage = consumeAiUsage(current.user.id);
+  const usage = await consumeAiUsage(current.user.id);
   if (!usage.allowed) return { ok: false, code: "limit", error: `Daily AI limit reached (${usage.limit}). Try again tomorrow or increase AI_DAILY_LIMIT.`, used: usage.used, limit: usage.limit };
   const buffer = Buffer.from(await file.arrayBuffer());
   const base64 = buffer.toString("base64");

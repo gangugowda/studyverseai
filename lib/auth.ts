@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import { one, run, nowIso, uid } from "./db";
@@ -33,7 +33,7 @@ function hashToken(token: string) {
 export async function createSession(userId: string): Promise<void> {
   const token = crypto.randomBytes(32).toString("base64url");
   const expires = new Date(Date.now() + SESSION_DAYS * 86400000);
-  run(
+  await run(
     "INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?,?,?,?)",
     hashToken(token),
     userId,
@@ -41,10 +41,13 @@ export async function createSession(userId: string): Promise<void> {
     nowIso(),
   );
   const store = await cookies();
+  const requestHeaders = await headers();
   store.set(COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: requestHeaders.get("x-forwarded-proto")?.split(",")[0].trim() === "https" ||
+      requestHeaders.get("origin")?.startsWith("https://") === true ||
+      process.env.APP_URL?.startsWith("https://") === true,
     path: "/",
     expires,
   });
@@ -53,7 +56,7 @@ export async function createSession(userId: string): Promise<void> {
 export async function destroySession(): Promise<void> {
   const store = await cookies();
   const token = store.get(COOKIE)?.value;
-  if (token) run("DELETE FROM sessions WHERE token_hash = ?", hashToken(token));
+  if (token) await run("DELETE FROM sessions WHERE token_hash = ?", hashToken(token));
   store.delete(COOKIE);
 }
 
@@ -61,7 +64,7 @@ export const getCurrentUser = cache(async (): Promise<{ user: User; profile: Pro
   const store = await cookies();
   const token = store.get(COOKIE)?.value;
   if (!token) return null;
-  const row = one<User & Profile & { expires_at: string }>(
+  const row = await one<User & Profile & { expires_at: string }>(
     `SELECT u.id, u.email, u.name, u.created_at, s.expires_at, p.*
      FROM sessions s
      JOIN users u ON u.id = s.user_id
@@ -71,7 +74,7 @@ export const getCurrentUser = cache(async (): Promise<{ user: User; profile: Pro
   );
   if (!row) return null;
   if (new Date(row.expires_at).getTime() < Date.now()) {
-    run("DELETE FROM sessions WHERE token_hash = ?", hashToken(token));
+    await run("DELETE FROM sessions WHERE token_hash = ?", hashToken(token));
     return null;
   }
   const { expires_at, ...rest } = row;
@@ -94,11 +97,11 @@ export async function requireOnboarded() {
 }
 
 /** Simple DB-backed login throttle. Returns false when the caller is locked out. */
-export function checkLoginRate(key: string, limit = 8, windowMinutes = 15): boolean {
+export async function checkLoginRate(key: string, limit = 8, windowMinutes = 15): Promise<boolean> {
   const now = Date.now();
-  const row = one<{ key: string; count: number; reset_at: string }>("SELECT * FROM login_attempts WHERE key = ?", key);
+  const row = await one<{ key: string; count: number; reset_at: string }>("SELECT * FROM login_attempts WHERE key = ?", key);
   if (!row || new Date(row.reset_at).getTime() < now) {
-    run(
+    await run(
       "INSERT INTO login_attempts (key, count, reset_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET count = 1, reset_at = excluded.reset_at",
       key,
       1,
@@ -107,19 +110,19 @@ export function checkLoginRate(key: string, limit = 8, windowMinutes = 15): bool
     return true;
   }
   if (row.count >= limit) return false;
-  run("UPDATE login_attempts SET count = count + 1 WHERE key = ?", key);
+  await run("UPDATE login_attempts SET count = count + 1 WHERE key = ?", key);
   return true;
 }
 
-export function clearLoginRate(key: string) {
-  run("DELETE FROM login_attempts WHERE key = ?", key);
+export async function clearLoginRate(key: string) {
+  await run("DELETE FROM login_attempts WHERE key = ?", key);
 }
 
-export function createUser(email: string, password: string, name: string): string {
+export async function createUser(email: string, password: string, name: string): Promise<string> {
   const id = uid("u_");
   const at = nowIso();
-  run("INSERT INTO users (id, email, password_hash, name, created_at) VALUES (?,?,?,?,?)", id, email.toLowerCase(), hashPassword(password), name, at);
-  run(
+  await run("INSERT INTO users (id, email, password_hash, name, created_at) VALUES (?,?,?,?,?)", id, email.toLowerCase(), hashPassword(password), name, at);
+  await run(
     `INSERT INTO profiles (user_id, language, created_at, updated_at, onboarded)
      VALUES (?, 'English', ?, ?, 0)`,
     id,

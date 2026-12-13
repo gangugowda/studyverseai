@@ -157,12 +157,12 @@ function geminiError(body: string, status: number): string {
   return `AI provider error (${status}).`;
 }
 
-export function consumeAiUsage(userId: string, limit = Number(process.env.AI_DAILY_LIMIT || 80)) {
+export async function consumeAiUsage(userId: string, limit = Number(process.env.AI_DAILY_LIMIT || 80)) {
   const today = dateKey();
-  const row = one<{ count: number }>("SELECT count FROM ai_usage WHERE user_id = ? AND date = ?", userId, today);
+  const row = await one<{ count: number }>("SELECT count FROM ai_usage WHERE user_id = ? AND date = ?", userId, today);
   const used = row?.count ?? 0;
   if (used >= limit) return { allowed: false, used, limit };
-  run(
+  await run(
     "INSERT INTO ai_usage (user_id, date, count) VALUES (?,?,1) ON CONFLICT(user_id, date) DO UPDATE SET count = count + 1",
     userId,
     today,

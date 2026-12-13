@@ -10,13 +10,13 @@ type ChatRow = { id: string; title: string; created_at: string };
 export default async function TutorPage({ searchParams }: { searchParams: Promise<{ chat?: string; q?: string }> }) {
   const { user, profile } = await requireOnboarded();
   const { chat, q } = await searchParams;
-  const chats = all<ChatRow>("SELECT id, title, created_at FROM ai_chats WHERE user_id = ? ORDER BY created_at DESC LIMIT 40", user.id);
+  const chats = await all<ChatRow>("SELECT id, title, created_at FROM ai_chats WHERE user_id = ? ORDER BY created_at DESC LIMIT 40", user.id);
   const activeChat = chats.find((c) => c.id === chat) ?? chats[0] ?? null;
   const messages = activeChat
-    ? all<ChatMessage>("SELECT id, role, content, created_at FROM ai_messages WHERE chat_id = ? AND user_id = ? ORDER BY created_at ASC", activeChat.id, user.id)
+    ? await all<ChatMessage>("SELECT id, role, content, created_at FROM ai_messages WHERE chat_id = ? AND user_id = ? ORDER BY created_at ASC", activeChat.id, user.id)
     : [];
-  const materials = all<Material>("SELECT * FROM materials WHERE user_id = ? AND (notes != '' OR transcript != '') ORDER BY created_at DESC LIMIT 20", user.id);
-  const usage = one<{ count: number }>("SELECT count FROM ai_usage WHERE user_id = ? AND date = ?", user.id, dateKey());
+  const materials = await all<Material>("SELECT * FROM materials WHERE user_id = ? AND (notes != '' OR transcript != '') ORDER BY created_at DESC LIMIT 20", user.id);
+  const usage = await one<{ count: number }>("SELECT count FROM ai_usage WHERE user_id = ? AND date = ?", user.id, dateKey());
   const ai = aiStatus();
   const weak = parseJson<string[]>(profile.weak_subjects, []);
 

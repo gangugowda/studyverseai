@@ -6,7 +6,7 @@ import { VideoNotesStudio } from "@/components/video-notes/VideoNotesStudio";
 
 export default async function VideoNotesPage() {
   const { user } = await requireOnboarded();
-  const materials = all<Material>("SELECT * FROM materials WHERE user_id = ? ORDER BY created_at DESC", user.id);
+  const materials = await all<Material>("SELECT * FROM materials WHERE user_id = ? ORDER BY created_at DESC", user.id);
   return (
     <VideoNotesStudio
       materials={materials}

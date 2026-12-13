@@ -8,9 +8,9 @@ type Q = { id: string; subject: string; topic: string; difficulty: string; promp
 
 export default async function GamesPage() {
   const { user, profile } = await requireOnboarded();
-  const questions = all<Q>("SELECT * FROM question_bank ORDER BY subject, id");
-  const formulas = all<Formula>("SELECT * FROM formulas ORDER BY subject, name");
-  const attempts = all<QuizAttempt>("SELECT * FROM quiz_attempts WHERE user_id = ? ORDER BY created_at DESC LIMIT 20", user.id);
+  const questions = await all<Q>("SELECT * FROM question_bank ORDER BY subject, id");
+  const formulas = await all<Formula>("SELECT * FROM formulas ORDER BY subject, name");
+  const attempts = await all<QuizAttempt>("SELECT * FROM quiz_attempts WHERE user_id = ? ORDER BY created_at DESC LIMIT 20", user.id);
   return (
     <GamesArena
       questions={questions.map((q) => ({ ...q, options: parseJson<string[]>(q.options, []) }))}

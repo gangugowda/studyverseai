@@ -35,7 +35,7 @@ export default async function UpgradePage() {
   const { user } = await requireOnboarded();
   const today = dateKey();
   const weekAgo = addDays(today, -6);
-  const rows = all<LifeRow>("SELECT problem, date, done FROM life_tasks WHERE user_id = ? AND date >= ?", user.id, weekAgo);
+  const rows = await all<LifeRow>("SELECT problem, date, done FROM life_tasks WHERE user_id = ? AND date >= ?", user.id, weekAgo);
 
   const todayDone = new Set(rows.filter((r) => r.date === today && r.done).map((r) => r.problem));
   const weekCount = new Map<string, number>();

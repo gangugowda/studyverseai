@@ -38,36 +38,36 @@ export async function askTutorAction(input: z.infer<typeof askInput>): Promise<A
       error: "The AI tutor is not connected yet. Add OPENAI_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY or GROQ_API_KEY to your .env file (server-side) and restart.",
     };
   }
-  const usage = consumeAiUsage(current.user.id, status.limit);
+  const usage = await consumeAiUsage(current.user.id, status.limit);
   if (!usage.allowed) return { ok: false, code: "limit", error: `You've reached today's AI limit (${usage.limit} messages). It resets tomorrow.`, used: usage.used, limit: usage.limit };
 
   let chatId = parsed.data.chatId;
   if (chatId) {
-    const owned = one<{ id: string }>("SELECT id FROM ai_chats WHERE id = ? AND user_id = ?", chatId, current.user.id);
+    const owned = await one<{ id: string }>("SELECT id FROM ai_chats WHERE id = ? AND user_id = ?", chatId, current.user.id);
     if (!owned) return { ok: false, error: "That conversation no longer exists." };
   } else {
     chatId = `chat_${randomUUID().slice(0, 12)}`;
     const title = parsed.data.message.slice(0, 70);
-    run("INSERT INTO ai_chats (id, user_id, title, material_id, created_at) VALUES (?,?,?,?,?)", chatId, current.user.id, title, parsed.data.materialId ?? null, nowIso());
+    await run("INSERT INTO ai_chats (id, user_id, title, material_id, created_at) VALUES (?,?,?,?,?)", chatId, current.user.id, title, parsed.data.materialId ?? null, nowIso());
   }
 
   let materialText: string | undefined;
   let materialUsed = false;
   if (parsed.data.materialId) {
-    const material = one<Material>("SELECT * FROM materials WHERE id = ? AND user_id = ?", parsed.data.materialId, current.user.id);
+    const material = await one<Material>("SELECT * FROM materials WHERE id = ? AND user_id = ?", parsed.data.materialId, current.user.id);
     if (material) {
       materialText = [material.transcript, material.notes, material.ai_notes].filter(Boolean).join("\n\n");
       materialUsed = materialText.length > 0;
     }
   }
 
-  const history = all<ChatMessage>(
+  const history = (await all<ChatMessage>(
     "SELECT id, role, content, created_at FROM ai_messages WHERE chat_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 10",
     chatId, current.user.id,
-  ).reverse();
+  )).reverse();
 
   const userMessage = parsed.data.message + (parsed.data.mode ? `\n\n[Requested explanation mode: ${parsed.data.mode}]` : "");
-  run("INSERT INTO ai_messages (id, user_id, chat_id, role, content, created_at) VALUES (?,?,?,?,?,?)", `msg_${randomUUID().slice(0, 12)}`, current.user.id, chatId, "user", userMessage, nowIso());
+  await run("INSERT INTO ai_messages (id, user_id, chat_id, role, content, created_at) VALUES (?,?,?,?,?,?)", `msg_${randomUUID().slice(0, 12)}`, current.user.id, chatId, "user", userMessage, nowIso());
 
   const messages: ChatMsg[] = [
     { role: "system", content: buildTutorSystem(current.profile, materialText, parsed.data.mode) },
@@ -77,7 +77,7 @@ export async function askTutorAction(input: z.infer<typeof askInput>): Promise<A
 
   try {
     const answer = await aiChat(messages, { temperature: parsed.data.mode === "test" ? 0.4 : 0.6, maxTokens: 1800 });
-    run("INSERT INTO ai_messages (id, user_id, chat_id, role, content, created_at) VALUES (?,?,?,?,?,?)", `msg_${randomUUID().slice(0, 12)}`, current.user.id, chatId, "assistant", answer, nowIso());
+    await run("INSERT INTO ai_messages (id, user_id, chat_id, role, content, created_at) VALUES (?,?,?,?,?,?)", `msg_${randomUUID().slice(0, 12)}`, current.user.id, chatId, "assistant", answer, nowIso());
     revalidatePath("/tutor");
     revalidatePath("/dashboard");
     return { ok: true, data: { chatId, answer, used: usage.used, limit: usage.limit, provider: status.provider, model: status.model, materialUsed } };
@@ -118,7 +118,7 @@ export async function aiGenerateQuizAction(input: z.infer<typeof quizInput>): Pr
   if (!parsed.success) return { ok: false, error: "Invalid quiz request." };
   const status = aiStatus();
   if (!status.configured) return { ok: false, code: "not_configured", error: "AI question generation needs a provider key in .env. The built-in question bank and formula games still work without it." };
-  const usage = consumeAiUsage(current.user.id, status.limit);
+  const usage = await consumeAiUsage(current.user.id, status.limit);
   if (!usage.allowed) return { ok: false, code: "limit", error: `Daily AI limit reached (${usage.limit}). It resets tomorrow.` };
 
   const d = parsed.data;
@@ -158,7 +158,7 @@ Rules: exactly 4 distinct options, "answer" is the zero-based index of the corre
       });
     }
     if (!questions.length) throw new AiError("The generated questions didn't pass validation. Please try again.");
-    run(
+    await run(
       "INSERT INTO ai_questions (id, user_id, subject, topic, payload, created_at) VALUES (?,?,?,?,?,?)",
       `aq_${randomUUID().slice(0, 12)}`, current.user.id, d.subject, d.topic ?? "", JSON.stringify(questions), nowIso(),
     );
@@ -171,11 +171,11 @@ Rules: exactly 4 distinct options, "answer" is the zero-based index of the corre
 export async function aiSummarizeNoteAction(noteId: string, save = false): Promise<ActionResult<{ summary: string }>> {
   const current = await getCurrentUser();
   if (!current) return { ok: false, error: "Session expired." };
-  const note = one<Note>("SELECT * FROM notes WHERE id = ? AND user_id = ?", noteId, current.user.id);
+  const note = await one<Note>("SELECT * FROM notes WHERE id = ? AND user_id = ?", noteId, current.user.id);
   if (!note) return { ok: false, error: "Note not found." };
   const status = aiStatus();
   if (!status.configured) return { ok: false, code: "not_configured", error: "AI summary needs a provider key in .env. You can still use 'Auto notes' (extractive) without AI." };
-  const usage = consumeAiUsage(current.user.id, status.limit);
+  const usage = await consumeAiUsage(current.user.id, status.limit);
   if (!usage.allowed) return { ok: false, code: "limit", error: `Daily AI limit reached (${usage.limit}).` };
   try {
     const summary = await aiChat([
@@ -183,7 +183,7 @@ export async function aiSummarizeNoteAction(noteId: string, save = false): Promi
       { role: "user", content: `Summarise these student notes into revision-ready markdown. Include: a 3-sentence overview, 5-8 key points, any definitions, and 3 revision questions. Do not invent facts that are not in the notes.\n\nTitle: ${note.title}\nSubject: ${note.subject}\n\n${note.content.slice(0, 14000)}` },
     ], { temperature: 0.3, maxTokens: 1400 });
     if (save) {
-      run("UPDATE notes SET content = ?, updated_at = ? WHERE id = ? AND user_id = ?", `${note.content}\n\n---\n\n## AI summary\n${summary}`, nowIso(), noteId, current.user.id);
+      await run("UPDATE notes SET content = ?, updated_at = ? WHERE id = ? AND user_id = ?", `${note.content}\n\n---\n\n## AI summary\n${summary}`, nowIso(), noteId, current.user.id);
       revalidatePath("/notes");
     }
     return { ok: true, data: { summary }, used: usage.used, limit: usage.limit };
@@ -205,7 +205,7 @@ export async function aiLyricsAction(input: z.infer<typeof lyricsInput>): Promis
   if (!parsed.success) return { ok: false, error: "Add a topic and some content first." };
   const status = aiStatus();
   if (!status.configured) return { ok: false, code: "not_configured", error: "AI lyric writing needs a provider key. The built-in lyric composer still works offline." };
-  const usage = consumeAiUsage(current.user.id, status.limit);
+  const usage = await consumeAiUsage(current.user.id, status.limit);
   if (!usage.allowed) return { ok: false, code: "limit", error: `Daily AI limit reached (${usage.limit}).` };
   try {
     const raw = await aiChat([
@@ -227,8 +227,8 @@ export async function aiStatusAction(): Promise<{ configured: boolean; provider:
 export async function deleteChatAction(chatId: string): Promise<ActionResult> {
   const current = await getCurrentUser();
   if (!current) return { ok: false, error: "Session expired." };
-  run("DELETE FROM ai_messages WHERE chat_id = ? AND user_id = ?", chatId, current.user.id);
-  run("DELETE FROM ai_chats WHERE id = ? AND user_id = ?", chatId, current.user.id);
+  await run("DELETE FROM ai_messages WHERE chat_id = ? AND user_id = ?", chatId, current.user.id);
+  await run("DELETE FROM ai_chats WHERE id = ? AND user_id = ?", chatId, current.user.id);
   revalidatePath("/tutor");
   return { ok: true };
 }
@@ -236,7 +236,7 @@ export async function deleteChatAction(chatId: string): Promise<ActionResult> {
 export async function listChatsAction(): Promise<{ id: string; title: string; created_at: string }[]> {
   const current = await getCurrentUser();
   if (!current) return [];
-  return all<{ id: string; title: string; created_at: string }>("SELECT id, title, created_at FROM ai_chats WHERE user_id = ? ORDER BY created_at DESC LIMIT 30", current.user.id);
+  return await all<{ id: string; title: string; created_at: string }>("SELECT id, title, created_at FROM ai_chats WHERE user_id = ? ORDER BY created_at DESC LIMIT 30", current.user.id);
 }
 
 export async function unusedParse<T>(value: string): Promise<T | null> {

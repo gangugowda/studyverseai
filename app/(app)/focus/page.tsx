@@ -8,8 +8,8 @@ export default async function FocusPage({ searchParams }: { searchParams: Promis
   const { user, profile } = await requireOnboarded();
   const sp = await searchParams;
   const today = dateKey();
-  const sessions = all<FocusSession>("SELECT * FROM focus_sessions WHERE user_id = ? ORDER BY started_at DESC LIMIT 40", user.id);
-  const tasks = all<Task>("SELECT * FROM tasks WHERE user_id = ? AND date = ? AND kind IN ('study','revision','exam-prep') ORDER BY start_min", user.id, today);
+  const sessions = await all<FocusSession>("SELECT * FROM focus_sessions WHERE user_id = ? ORDER BY started_at DESC LIMIT 40", user.id);
+  const tasks = await all<Task>("SELECT * FROM tasks WHERE user_id = ? AND date = ? AND kind IN ('study','revision','exam-prep') ORDER BY start_min", user.id, today);
   const todaySessions = sessions.filter((s) => dateKey(new Date(s.started_at)) === today);
   const todayMinutes = todaySessions.reduce((s, f) => s + f.minutes, 0);
   const week = Array.from({ length: 7 }, (_, i) => {

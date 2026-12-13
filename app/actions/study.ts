@@ -32,7 +32,7 @@ export async function addTaskAction(input: z.infer<typeof taskInput>): Promise<A
   const d = parsed.data;
   const [h, m] = d.time.split(":").map(Number);
   const id = `t_${randomUUID().slice(0, 12)}`;
-  run(
+  await run(
     "INSERT INTO tasks (id, user_id, title, subject, chapter, date, start_min, duration, kind, source, done, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,0,?)",
     id, current.user.id, d.title, d.subject, d.chapter, d.date, h * 60 + m, d.duration, "study", "manual", nowIso(),
   );
@@ -43,16 +43,16 @@ export async function addTaskAction(input: z.infer<typeof taskInput>): Promise<A
 export async function toggleTaskAction(taskId: string): Promise<ActionResult<{ done: boolean; level: number; xp: number }>> {
   const current = await getCurrentUser();
   if (!current) return { ok: false, error: "Session expired." };
-  const task = one<Task>("SELECT * FROM tasks WHERE id = ? AND user_id = ?", taskId, current.user.id);
+  const task = await one<Task>("SELECT * FROM tasks WHERE id = ? AND user_id = ?", taskId, current.user.id);
   if (!task) return { ok: false, error: "Task not found." };
   const done = task.done ? 0 : 1;
-  run("UPDATE tasks SET done = ? WHERE id = ? AND user_id = ?", done, taskId, current.user.id);
+  await run("UPDATE tasks SET done = ? WHERE id = ? AND user_id = ?", done, taskId, current.user.id);
   if (done) {
-    touchStudyStreak(current.user.id);
-    awardXp(current.user.id, 15, 5);
+    await touchStudyStreak(current.user.id);
+    await awardXp(current.user.id, 15, 5);
   }
-  const achieved = done ? evaluateAchievements(current.user.id) : [];
-  const p = one<Profile>("SELECT xp FROM profiles WHERE user_id = ?", current.user.id);
+  const achieved = done ? await evaluateAchievements(current.user.id) : [];
+  const p = await one<Profile>("SELECT xp FROM profiles WHERE user_id = ?", current.user.id);
   revalidateApp();
   return { ok: true, data: { done: Boolean(done), level: levelProgress(p?.xp ?? 0).level, xp: p?.xp ?? 0 }, newAchievements: achieved };
 }
@@ -60,7 +60,7 @@ export async function toggleTaskAction(taskId: string): Promise<ActionResult<{ d
 export async function deleteTaskAction(taskId: string): Promise<ActionResult> {
   const current = await getCurrentUser();
   if (!current) return { ok: false, error: "Session expired." };
-  run("DELETE FROM tasks WHERE id = ? AND user_id = ?", taskId, current.user.id);
+  await run("DELETE FROM tasks WHERE id = ? AND user_id = ?", taskId, current.user.id);
   revalidateApp();
   return { ok: true };
 }
@@ -69,18 +69,18 @@ export async function generatePlanAction(days = 7): Promise<ActionResult<{ count
   const current = await getCurrentUser();
   if (!current) return { ok: false, error: "Session expired." };
   const safeDays = Math.min(14, Math.max(1, Number(days) || 7));
-  const exams = all<Exam>("SELECT * FROM exams WHERE user_id = ? AND date >= ?", current.user.id, dateKey());
+  const exams = await all<Exam>("SELECT * FROM exams WHERE user_id = ? AND date >= ?", current.user.id, dateKey());
   const start = dateKey();
   const plan = generatePlan(current.profile, exams, start, safeDays);
   const end = addDays(start, safeDays - 1);
-  run("DELETE FROM tasks WHERE user_id = ? AND source = 'planner' AND date >= ? AND date <= ?", current.user.id, start, end);
+  await run("DELETE FROM tasks WHERE user_id = ? AND source = 'planner' AND date >= ? AND date <= ?", current.user.id, start, end);
   for (const t of plan) {
-    run(
+    await run(
       "INSERT INTO tasks (id, user_id, title, subject, chapter, date, start_min, duration, kind, source, done, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,0,?)",
       `t_${randomUUID().slice(0, 12)}`, current.user.id, t.title, t.subject, t.chapter, t.date, t.start_min, t.duration, t.kind, "planner", nowIso(),
     );
   }
-  const achieved = evaluateAchievements(current.user.id);
+  const achieved = await evaluateAchievements(current.user.id);
   revalidateApp();
   return { ok: true, data: { count: plan.length }, newAchievements: achieved, message: `${plan.length} blocks planned across ${safeDays} days.` };
 }
@@ -88,12 +88,12 @@ export async function generatePlanAction(days = 7): Promise<ActionResult<{ count
 export async function rescueDayAction(): Promise<ActionResult<{ count: number; summary: string }>> {
   const current = await getCurrentUser();
   if (!current) return { ok: false, error: "Session expired." };
-  const exams = all<Exam>("SELECT * FROM exams WHERE user_id = ? AND date >= ?", current.user.id, dateKey());
+  const exams = await all<Exam>("SELECT * FROM exams WHERE user_id = ? AND date >= ?", current.user.id, dateKey());
   const plan = rescueToday(current.profile, exams);
   const today = dateKey();
-  run("DELETE FROM tasks WHERE user_id = ? AND source = 'planner' AND date = ? AND done = 0 AND kind IN ('study','revision','exam-prep')", current.user.id, today);
+  await run("DELETE FROM tasks WHERE user_id = ? AND source = 'planner' AND date = ? AND done = 0 AND kind IN ('study','revision','exam-prep')", current.user.id, today);
   for (const t of plan) {
-    run(
+    await run(
       "INSERT INTO tasks (id, user_id, title, subject, chapter, date, start_min, duration, kind, source, done, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,0,?)",
       `t_${randomUUID().slice(0, 12)}`, current.user.id, t.title, t.subject, t.chapter, t.date, t.start_min, t.duration, t.kind, "planner", nowIso(),
     );
@@ -121,15 +121,15 @@ export async function saveFocusSessionAction(input: z.infer<typeof focusInput>):
   const d = parsed.data;
   const started = new Date(d.startedAt);
   if (isNaN(started.getTime())) return { ok: false, error: "Invalid start time." };
-  run(
+  await run(
     "INSERT INTO focus_sessions (id, user_id, minutes, task, subject, distractions, started_at, ended_at, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
     `f_${randomUUID().slice(0, 12)}`, current.user.id, d.minutes, d.task, d.subject, d.distractions, started.toISOString(), nowIso(), nowIso(),
   );
   const gained = 20 + d.minutes * 2;
-  awardXp(current.user.id, gained, Math.max(5, Math.round(d.minutes / 4)));
-  touchStudyStreak(current.user.id);
-  const achieved = evaluateAchievements(current.user.id);
-  const p = one<Profile>("SELECT xp, streak FROM profiles WHERE user_id = ?", current.user.id);
+  await awardXp(current.user.id, gained, Math.max(5, Math.round(d.minutes / 4)));
+  await touchStudyStreak(current.user.id);
+  const achieved = await evaluateAchievements(current.user.id);
+  const p = await one<Profile>("SELECT xp, streak FROM profiles WHERE user_id = ?", current.user.id);
   const lp = levelProgress(p?.xp ?? 0);
   revalidateApp();
   return {
@@ -156,16 +156,16 @@ export async function saveQuizResultAction(input: z.infer<typeof quizInput>): Pr
   if (!parsed.success) return { ok: false, error: "Invalid quiz result." };
   const d = parsed.data;
   if (d.score > d.total) return { ok: false, error: "Score cannot exceed total." };
-  run(
+  await run(
     "INSERT INTO quiz_attempts (id, user_id, subject, kind, total, score, duration_sec, details, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
     `q_${randomUUID().slice(0, 12)}`, current.user.id, d.subject, d.kind, d.total, d.score, d.duration, JSON.stringify(d.details), nowIso(),
   );
   const perfect = d.score === d.total && d.total >= 5;
   const gained = d.score * 8 + d.total * 3 + (perfect ? 50 : 0);
-  awardXp(current.user.id, gained, d.score * 2 + (perfect ? 20 : 0));
-  touchStudyStreak(current.user.id);
-  const achieved = evaluateAchievements(current.user.id);
-  const p = one<Profile>("SELECT xp, coins FROM profiles WHERE user_id = ?", current.user.id);
+  await awardXp(current.user.id, gained, d.score * 2 + (perfect ? 20 : 0));
+  await touchStudyStreak(current.user.id);
+  const achieved = await evaluateAchievements(current.user.id);
+  const p = await one<Profile>("SELECT xp, coins FROM profiles WHERE user_id = ?", current.user.id);
   revalidateApp();
   return {
     ok: true,
@@ -181,14 +181,14 @@ export async function logHabitAction(habit: string, value = 1): Promise<ActionRe
   const safeHabit = String(habit).slice(0, 40);
   if (!safeHabit) return { ok: false, error: "Unknown habit." };
   const today = dateKey();
-  run(
+  await run(
     `INSERT INTO habit_logs (id, user_id, habit, date, value) VALUES (?,?,?,?,?)
      ON CONFLICT(user_id, habit, date) DO UPDATE SET value = value + excluded.value`,
     `h_${randomUUID().slice(0, 12)}`, current.user.id, safeHabit, today, Math.max(0, Number(value) || 1),
   );
   await touchStudyStreak(current.user.id);
-  awardXp(current.user.id, 5, 1);
-  const row = one<{ value: number }>("SELECT value FROM habit_logs WHERE user_id = ? AND habit = ? AND date = ?", current.user.id, safeHabit, today);
+  await awardXp(current.user.id, 5, 1);
+  const row = await one<{ value: number }>("SELECT value FROM habit_logs WHERE user_id = ? AND habit = ? AND date = ?", current.user.id, safeHabit, today);
   revalidateApp();
   return { ok: true, data: { total: row?.value ?? 0 } };
 }
@@ -200,13 +200,13 @@ export async function setHabitValueAction(habit: string, value: number): Promise
   if (!safeHabit) return { ok: false, error: "Unknown habit." };
   const safeValue = Math.max(0, Math.min(1000, Number(value) || 0));
   const today = dateKey();
-  run(
+  await run(
     `INSERT INTO habit_logs (id, user_id, habit, date, value) VALUES (?,?,?,?,?)
      ON CONFLICT(user_id, habit, date) DO UPDATE SET value = excluded.value`,
     `h_${randomUUID().slice(0, 12)}`, current.user.id, safeHabit, today, safeValue,
   );
-  touchStudyStreak(current.user.id);
-  awardXp(current.user.id, 3, 1);
+  await touchStudyStreak(current.user.id);
+  await awardXp(current.user.id, 3, 1);
   revalidateApp();
   return { ok: true, data: { value: safeValue } };
 }
@@ -215,19 +215,19 @@ export async function toggleLifeTaskAction(problem: string): Promise<ActionResul
   const current = await getCurrentUser();
   if (!current) return { ok: false, error: "Session expired." };
   const today = dateKey();
-  const existing = one<{ id: string; done: number }>("SELECT id, done FROM life_tasks WHERE user_id = ? AND problem = ? AND date = ?", current.user.id, problem, today);
+  const existing = await one<{ id: string; done: number }>("SELECT id, done FROM life_tasks WHERE user_id = ? AND problem = ? AND date = ?", current.user.id, problem, today);
   if (existing) {
     const done = existing.done ? 0 : 1;
-    run("UPDATE life_tasks SET done = ? WHERE id = ?", done, existing.id);
-    if (done) { awardXp(current.user.id, 10, 3); touchStudyStreak(current.user.id); }
-    evaluateAchievements(current.user.id);
+    await run("UPDATE life_tasks SET done = ? WHERE id = ?", done, existing.id);
+    if (done) { await awardXp(current.user.id, 10, 3); await touchStudyStreak(current.user.id); }
+    await evaluateAchievements(current.user.id);
     revalidateApp();
     return { ok: true, data: { done: Boolean(done) } };
   }
-  run("INSERT INTO life_tasks (id, user_id, problem, date, done, note) VALUES (?,?,?,?,1,'')", `l_${randomUUID().slice(0, 12)}`, current.user.id, problem, today);
-  awardXp(current.user.id, 10, 3);
-  touchStudyStreak(current.user.id);
-  evaluateAchievements(current.user.id);
+  await run("INSERT INTO life_tasks (id, user_id, problem, date, done, note) VALUES (?,?,?,?,1,'')", `l_${randomUUID().slice(0, 12)}`, current.user.id, problem, today);
+  await awardXp(current.user.id, 10, 3);
+  await touchStudyStreak(current.user.id);
+  await evaluateAchievements(current.user.id);
   revalidateApp();
   return { ok: true, data: { done: true } };
 }
@@ -245,7 +245,7 @@ export async function addGoalAction(input: z.infer<typeof goalInput>): Promise<A
   const parsed = goalInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
   const d = parsed.data;
-  run(
+  await run(
     "INSERT INTO goals (id, user_id, title, metric, target, current, due, created_at) VALUES (?,?,?,?,?,0,?,?)",
     `g_${randomUUID().slice(0, 12)}`, current.user.id, d.title, d.metric, d.target, d.due || null, nowIso(),
   );
@@ -256,11 +256,11 @@ export async function addGoalAction(input: z.infer<typeof goalInput>): Promise<A
 export async function updateGoalProgressAction(goalId: string, delta: number): Promise<ActionResult<{ current: number; target: number }>> {
   const current = await getCurrentUser();
   if (!current) return { ok: false, error: "Session expired." };
-  const goal = one<{ current: number; target: number }>("SELECT current, target FROM goals WHERE id = ? AND user_id = ?", goalId, current.user.id);
+  const goal = await one<{ current: number; target: number }>("SELECT current, target FROM goals WHERE id = ? AND user_id = ?", goalId, current.user.id);
   if (!goal) return { ok: false, error: "Goal not found." };
   const next = Math.max(0, Math.min(goal.target, goal.current + (Number(delta) || 0)));
-  run("UPDATE goals SET current = ? WHERE id = ? AND user_id = ?", next, goalId, current.user.id);
-  if (next >= goal.target && goal.current < goal.target) { awardXp(current.user.id, 30, 10); evaluateAchievements(current.user.id); }
+  await run("UPDATE goals SET current = ? WHERE id = ? AND user_id = ?", next, goalId, current.user.id);
+  if (next >= goal.target && goal.current < goal.target) { await awardXp(current.user.id, 30, 10); await evaluateAchievements(current.user.id); }
   revalidateApp();
   return { ok: true, data: { current: next, target: goal.target } };
 }
@@ -268,7 +268,7 @@ export async function updateGoalProgressAction(goalId: string, delta: number): P
 export async function deleteGoalAction(goalId: string): Promise<ActionResult> {
   const current = await getCurrentUser();
   if (!current) return { ok: false, error: "Session expired." };
-  run("DELETE FROM goals WHERE id = ? AND user_id = ?", goalId, current.user.id);
+  await run("DELETE FROM goals WHERE id = ? AND user_id = ?", goalId, current.user.id);
   revalidateApp();
   return { ok: true };
 }
@@ -287,7 +287,7 @@ export async function addBudgetAction(input: z.infer<typeof budgetInput>): Promi
   const parsed = budgetInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
   const d = parsed.data;
-  run(
+  await run(
     "INSERT INTO budget (id, user_id, date, kind, category, amount, note, created_at) VALUES (?,?,?,?,?,?,?,?)",
     `b_${randomUUID().slice(0, 12)}`, current.user.id, d.date, d.kind, d.category, d.amount, d.note, nowIso(),
   );
@@ -298,7 +298,7 @@ export async function addBudgetAction(input: z.infer<typeof budgetInput>): Promi
 export async function deleteBudgetAction(id: string): Promise<ActionResult> {
   const current = await getCurrentUser();
   if (!current) return { ok: false, error: "Session expired." };
-  run("DELETE FROM budget WHERE id = ? AND user_id = ?", id, current.user.id);
+  await run("DELETE FROM budget WHERE id = ? AND user_id = ?", id, current.user.id);
   revalidateApp();
   return { ok: true };
 }
@@ -317,7 +317,7 @@ export async function addExamAction(input: z.infer<typeof examInput>): Promise<A
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
   const d = parsed.data;
   const syllabus = d.syllabus.split("\n").map((s) => s.trim()).filter(Boolean);
-  run(
+  await run(
     "INSERT INTO exams (id, user_id, title, subject, date, syllabus, created_at) VALUES (?,?,?,?,?,?,?)",
     `ex_${randomUUID().slice(0, 12)}`, current.user.id, d.title, d.subject, d.date, JSON.stringify(syllabus), nowIso(),
   );
@@ -328,7 +328,7 @@ export async function addExamAction(input: z.infer<typeof examInput>): Promise<A
 export async function deleteExamAction(id: string): Promise<ActionResult> {
   const current = await getCurrentUser();
   if (!current) return { ok: false, error: "Session expired." };
-  run("DELETE FROM exams WHERE id = ? AND user_id = ?", id, current.user.id);
+  await run("DELETE FROM exams WHERE id = ? AND user_id = ?", id, current.user.id);
   revalidateApp();
   return { ok: true };
 }
@@ -343,7 +343,7 @@ export async function updateFocusSettingsAction(input: z.infer<typeof settingsIn
   if (!current) return { ok: false, error: "Session expired." };
   const parsed = settingsInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Check your settings values." };
-  run("UPDATE profiles SET focus_target = ?, distraction_budget = ?, updated_at = ? WHERE user_id = ?", parsed.data.focus_target, parsed.data.distraction_budget, nowIso(), current.user.id);
+  await run("UPDATE profiles SET focus_target = ?, distraction_budget = ?, updated_at = ? WHERE user_id = ?", parsed.data.focus_target, parsed.data.distraction_budget, nowIso(), current.user.id);
   revalidateApp();
   return { ok: true, message: "Focus settings saved." };
 }
@@ -351,7 +351,7 @@ export async function updateFocusSettingsAction(input: z.infer<typeof settingsIn
 export async function resetTodayPlanAction(): Promise<ActionResult> {
   const current = await getCurrentUser();
   if (!current) return { ok: false, error: "Session expired." };
-  run("DELETE FROM tasks WHERE user_id = ? AND date = ? AND source = 'planner'", current.user.id, dateKey());
+  await run("DELETE FROM tasks WHERE user_id = ? AND date = ? AND source = 'planner'", current.user.id, dateKey());
   revalidateApp();
   return { ok: true, message: "Today's plan cleared." };
 }
@@ -359,13 +359,13 @@ export async function resetTodayPlanAction(): Promise<ActionResult> {
 export async function toggleSyllabusItemAction(examId: string, index: number): Promise<ActionResult<{ done: boolean }>> {
   const current = await getCurrentUser();
   if (!current) return { ok: false, error: "Session expired." };
-  const exam = one<Exam>("SELECT * FROM exams WHERE id = ? AND user_id = ?", examId, current.user.id);
+  const exam = await one<Exam>("SELECT * FROM exams WHERE id = ? AND user_id = ?", examId, current.user.id);
   if (!exam) return { ok: false, error: "Exam not found." };
   const items = parseJson<{ text?: string; done?: boolean }[] | string[]>(exam.syllabus, []);
   if (!items[index]) return { ok: false, error: "Syllabus item not found." };
   const normalized = items.map((item) => (typeof item === "string" ? { text: item, done: false } : { text: item.text || "", done: Boolean(item.done) }));
   normalized[index].done = !normalized[index].done;
-  run("UPDATE exams SET syllabus = ? WHERE id = ? AND user_id = ?", JSON.stringify(normalized), examId, current.user.id);
+  await run("UPDATE exams SET syllabus = ? WHERE id = ? AND user_id = ?", JSON.stringify(normalized), examId, current.user.id);
   revalidatePath("/exams");
   return { ok: true, data: { done: normalized[index].done } };
 }
@@ -373,14 +373,14 @@ export async function toggleSyllabusItemAction(examId: string, index: number): P
 export async function getTasksForDate(date: string): Promise<Task[]> {
   const current = await getCurrentUser();
   if (!current) return [];
-  return all<Task>("SELECT * FROM tasks WHERE user_id = ? AND date = ? ORDER BY start_min", current.user.id, date);
+  return await all<Task>("SELECT * FROM tasks WHERE user_id = ? AND date = ? ORDER BY start_min", current.user.id, date);
 }
 
 export async function getPlannerTasksAction(): Promise<Task[]> {
   const current = await getCurrentUser();
   if (!current) return [];
   const today = dateKey();
-  return all<Task>(
+  return await all<Task>(
     "SELECT * FROM tasks WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date, start_min",
     current.user.id, addDays(today, -1), addDays(today, 20),
   );

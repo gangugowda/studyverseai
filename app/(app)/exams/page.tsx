@@ -7,9 +7,9 @@ type Q = { id: string; subject: string; topic: string; difficulty: string; promp
 
 export default async function ExamsPage() {
   const { user, profile } = await requireOnboarded();
-  const exams = all<Exam>("SELECT * FROM exams WHERE user_id = ? ORDER BY date ASC", user.id);
-  const questions = all<Q>("SELECT * FROM question_bank ORDER BY subject, topic");
-  const attempts = all<QuizAttempt>("SELECT * FROM quiz_attempts WHERE user_id = ? ORDER BY created_at DESC LIMIT 50", user.id);
+  const exams = await all<Exam>("SELECT * FROM exams WHERE user_id = ? ORDER BY date ASC", user.id);
+  const questions = await all<Q>("SELECT * FROM question_bank ORDER BY subject, topic");
+  const attempts = await all<QuizAttempt>("SELECT * FROM quiz_attempts WHERE user_id = ? ORDER BY created_at DESC LIMIT 50", user.id);
   return (
     <ExamCentre
       exams={exams}

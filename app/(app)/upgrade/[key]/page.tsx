@@ -23,7 +23,7 @@ export default async function UpgradeDetailPage({ params }: { params: Promise<{ 
   const today = dateKey();
   const weekAgo = addDays(today, -6);
 
-  const lifeRows = all<LifeTask>(
+  const lifeRows = await all<LifeTask>(
     "SELECT * FROM life_tasks WHERE user_id = ? AND problem = ? AND date >= ? ORDER BY date",
     user.id, key, weekAgo,
   );
@@ -34,10 +34,10 @@ export default async function UpgradeDetailPage({ params }: { params: Promise<{ 
   });
 
   const budget = key === "pocket-money"
-    ? all<BudgetRow>("SELECT id, date, kind, category, amount, note FROM budget WHERE user_id = ? ORDER BY date DESC, created_at DESC LIMIT 40", user.id)
+    ? await all<BudgetRow>("SELECT id, date, kind, category, amount, note FROM budget WHERE user_id = ? ORDER BY date DESC, created_at DESC LIMIT 40", user.id)
     : [];
 
-  const habitRows = all<{ habit: string; date: string; value: number }>(
+  const habitRows = await all<{ habit: string; date: string; value: number }>(
     "SELECT habit, date, value FROM habit_logs WHERE user_id = ? AND date >= ? AND habit IN ('water','mood','movement','reading','sleep')",
     user.id, weekAgo,
   );

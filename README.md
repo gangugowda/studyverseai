@@ -113,6 +113,13 @@ missing — there is no fake transcript or fabricated answer path.
 - This build stores data locally. No third-party analytics or trackers are
   included.
 
+### Deploying on Vercel (durable external storage)
+
+Vercel serverless functions run on a read-only filesystem (`/var/task`), so local `data/studyverse.db` and `data/uploads/` are not writable or durable there. Set these environment variables in Vercel Project Settings:
+
+- `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` — remote libSQL/Turso database used automatically by `lib/db.ts`.
+- `BLOB_READ_WRITE_TOKEN` (and optional `BLOB_ACCESS=public|private`) — Vercel Blob store used by `lib/storage.ts` for lecture/audio/video uploads.
+
 ### Using Supabase instead
 
 The shipped app uses local SQLite so it works offline and without accounts on a

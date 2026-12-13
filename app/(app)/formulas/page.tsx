@@ -10,7 +10,7 @@ type Row = Formula & {
 
 export default async function FormulasPage() {
   const { user } = await requireOnboarded();
-  const rows = all<Row>(
+  const rows = await all<Row>(
     `SELECT f.*, p.formula_id AS p_id, p.due_date, p.interval_days, p.ease, p.reps, p.lapses, p.last_result, p.updated_at
      FROM formulas f LEFT JOIN formula_progress p ON p.formula_id = f.id AND p.user_id = ?
      ORDER BY CASE WHEN p.due_date IS NULL THEN 0 WHEN p.due_date <= ? THEN 1 ELSE 2 END, p.due_date, f.subject, f.name`,

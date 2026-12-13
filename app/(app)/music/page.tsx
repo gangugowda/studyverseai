@@ -8,7 +8,7 @@ export default async function MusicPage({ searchParams }: { searchParams: Promis
   const { user } = await requireOnboarded();
   void user;
   const sp = await searchParams;
-  const formulas = all<Formula>("SELECT * FROM formulas ORDER BY subject, name");
+  const formulas = await all<Formula>("SELECT * FROM formulas ORDER BY subject, name");
   return (
     <MusicStudio
       formulas={formulas}

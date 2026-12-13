@@ -1,12 +1,14 @@
-import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
-import { FORMULAS, QUESTIONS } from "./content";
+import os from "node:os";
+import { FORMULAS, QUESTIONS } from "./content.ts";
 
-export type DB = DatabaseSync;
+export class StorageConfigError extends Error {
+  constructor(message: string) { super(message); this.name = "StorageConfigError"; }
+}
+export type DB = unknown;
 
 const SCHEMA = `
-PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS users (
@@ -252,91 +254,51 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 );
 `;
 
-function createDb(): DatabaseSync {
-  const dataDir = process.env.STUDYVERSE_DATA_DIR || path.join(process.cwd(), "data");
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.mkdirSync(path.join(dataDir, "uploads"), { recursive: true });
-  const db = new DatabaseSync(process.env.STUDYVERSE_DB || path.join(dataDir, "studyverse.db"));
-  db.exec("PRAGMA busy_timeout = 5000;");
-  db.exec(SCHEMA);
-  seed(db);
-  return db;
+function isWritableDir(dir: string): boolean {
+  try { fs.mkdirSync(dir, { recursive: true }); const probe = path.join(dir, `.sv-write-${process.pid}-${Date.now()}`); fs.writeFileSync(probe, ""); fs.unlinkSync(probe); return true; } catch { return false; }
 }
-
-function seed(db: DatabaseSync) {
-  const formulaCount = (db.prepare("SELECT COUNT(*) AS c FROM formulas").get() as { c: number }).c;
-  if (formulaCount === 0) {
-    const stmt = db.prepare(
-      "INSERT INTO formulas (id, subject, chapter, name, expression, meaning, trick, example) VALUES (?,?,?,?,?,?,?,?)",
-    );
-    for (const f of FORMULAS) stmt.run(f.id, f.subject, f.chapter, f.name, f.expression, f.meaning, f.trick, f.example);
-  }
-  db.exec(`CREATE TABLE IF NOT EXISTS question_bank (
-    id TEXT PRIMARY KEY, subject TEXT NOT NULL, topic TEXT NOT NULL, difficulty TEXT NOT NULL,
-    prompt TEXT NOT NULL, options TEXT NOT NULL, answer INTEGER NOT NULL, explanation TEXT NOT NULL
-  )`);
-  const qCount = (db.prepare("SELECT COUNT(*) AS c FROM question_bank").get() as { c: number }).c;
-  if (qCount === 0) {
-    const stmt = db.prepare(
-      "INSERT INTO question_bank (id, subject, topic, difficulty, prompt, options, answer, explanation) VALUES (?,?,?,?,?,?,?,?)",
-    );
-    for (const q of QUESTIONS) stmt.run(q.id, q.subject, q.topic, q.difficulty, q.prompt, JSON.stringify(q.options), q.answer, q.explanation);
-  }
+const remoteUrl = () => process.env.TURSO_DATABASE_URL || process.env.LIBSQL_URL;
+export function isRemoteDbConfigured(): boolean { return Boolean(remoteUrl()); }
+export function getTempDir(): string { return os.tmpdir(); }
+export function getDataDir(): string {
+  const dir = process.env.STUDYVERSE_DATA_DIR || path.join(process.cwd(), "data");
+  if (process.env.VERCEL || process.env.VERCEL_ENV || !isWritableDir(dir)) throw new StorageConfigError("Persistent database is not configured for serverless deployment. Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in your environment variables.");
+  return dir;
 }
-
-const globalForDb = globalThis as unknown as { __svDb?: DatabaseSync };
-
-export const db: DatabaseSync = globalForDb.__svDb ?? createDb();
-if (process.env.NODE_ENV !== "production") globalForDb.__svDb = db;
-
-export function uid(prefix = ""): string {
-  return prefix + crypto.randomUUID().replace(/-/g, "").slice(0, 20);
+const globalForDb = globalThis as typeof globalThis & { __svDbInit?: Promise<any> };
+function localInit(): Promise<any> {
+  return (async () => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const dir = getDataDir(); fs.mkdirSync(dir, { recursive: true });
+    const db = new DatabaseSync(process.env.STUDYVERSE_DB || path.join(dir, "studyverse.db"));
+    db.exec("PRAGMA busy_timeout = 5000;"); try { db.exec("PRAGMA journal_mode = WAL;"); } catch { db.exec("PRAGMA journal_mode = DELETE;"); }
+    db.exec(SCHEMA); seedLocal(db); return { mode: "local", db };
+  })();
 }
-
-export function nowIso(): string {
-  return new Date().toISOString();
+function seedLocal(db: any) {
+  db.exec(`CREATE TABLE IF NOT EXISTS question_bank (id TEXT PRIMARY KEY, subject TEXT NOT NULL, topic TEXT NOT NULL, difficulty TEXT NOT NULL, prompt TEXT NOT NULL, options TEXT NOT NULL, answer INTEGER NOT NULL, explanation TEXT NOT NULL)`);
+  if (db.prepare("SELECT COUNT(*) AS c FROM formulas").get().c === 0) { const s = db.prepare("INSERT INTO formulas (id,subject,chapter,name,expression,meaning,trick,example) VALUES (?,?,?,?,?,?,?,?)"); for (const f of FORMULAS) s.run(f.id,f.subject,f.chapter,f.name,f.expression,f.meaning,f.trick,f.example); }
+  if (db.prepare("SELECT COUNT(*) AS c FROM question_bank").get().c === 0) { const s = db.prepare("INSERT INTO question_bank (id,subject,topic,difficulty,prompt,options,answer,explanation) VALUES (?,?,?,?,?,?,?,?)"); for (const q of QUESTIONS) s.run(q.id,q.subject,q.topic,q.difficulty,q.prompt,JSON.stringify(q.options),q.answer,q.explanation); }
 }
-
-/** Local date key YYYY-MM-DD (server local time). */
-export function dateKey(d: Date = new Date()): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+async function remoteInit(): Promise<any> {
+  const { createClient } = await import("@libsql/client/web");
+  const client = createClient({ url: remoteUrl()!, authToken: process.env.TURSO_AUTH_TOKEN || process.env.LIBSQL_AUTH_TOKEN });
+  for (const stmt of SCHEMA.split(";").map(x=>x.trim()).filter(x=>x && !x.startsWith("PRAGMA"))) await client.execute(stmt);
+  await client.execute(`CREATE TABLE IF NOT EXISTS question_bank (id TEXT PRIMARY KEY, subject TEXT NOT NULL, topic TEXT NOT NULL, difficulty TEXT NOT NULL, prompt TEXT NOT NULL, options TEXT NOT NULL, answer INTEGER NOT NULL, explanation TEXT NOT NULL)`);
+  const f = await client.execute("SELECT COUNT(*) AS c FROM formulas"); const q = await client.execute("SELECT COUNT(*) AS c FROM question_bank");
+  const batch: any[] = [];
+  if (Number(f.rows[0]?.c || 0) === 0) for (const x of FORMULAS) batch.push({ sql:"INSERT OR IGNORE INTO formulas (id,subject,chapter,name,expression,meaning,trick,example) VALUES (?,?,?,?,?,?,?,?)", args:[x.id,x.subject,x.chapter,x.name,x.expression,x.meaning,x.trick,x.example] });
+  if (Number(q.rows[0]?.c || 0) === 0) for (const x of QUESTIONS) batch.push({ sql:"INSERT OR IGNORE INTO question_bank (id,subject,topic,difficulty,prompt,options,answer,explanation) VALUES (?,?,?,?,?,?,?,?)", args:[x.id,x.subject,x.topic,x.difficulty,x.prompt,JSON.stringify(x.options),x.answer,x.explanation] });
+  if (batch.length) await client.batch(batch, "write"); return { mode:"remote", client };
 }
-
-export function addDays(date: string, n: number): string {
-  const d = new Date(date + "T12:00:00");
-  d.setDate(d.getDate() + n);
-  return dateKey(d);
-}
-
-export function daysBetween(a: string, b: string): number {
-  const ms = new Date(b + "T12:00:00").getTime() - new Date(a + "T12:00:00").getTime();
-  return Math.round(ms / 86400000);
-}
-
-export function one<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T | undefined {
-  const row = db.prepare(sql).get(...(params as never[])) as Record<string, unknown> | undefined;
-  return row ? ({ ...row } as T) : undefined;
-}
-
-export function all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T[] {
-  const rows = db.prepare(sql).all(...(params as never[])) as Record<string, unknown>[];
-  // node:sqlite returns null-prototype objects; clone so they can cross the
-  // server → client component boundary as plain serializable objects.
-  return rows.map((row) => ({ ...row })) as T[];
-}
-
-export function run(sql: string, ...params: unknown[]) {
-  return db.prepare(sql).run(...(params as never[]));
-}
-
-export function parseJson<T>(value: string | null | undefined, fallback: T): T {
-  if (!value) return fallback;
-  try {
-    return JSON.parse(value) as T;
-  } catch {
-    return fallback;
-  }
-}
+async function storage(): Promise<any> { if (!globalForDb.__svDbInit) globalForDb.__svDbInit = isRemoteDbConfigured() ? remoteInit() : localInit(); return globalForDb.__svDbInit; }
+function clean(args: unknown[]) { return args.map(x => x === undefined ? null : x); }
+export async function one<T = Record<string, unknown>>(sql: string, ...params: unknown[]): Promise<T | undefined> { const s=await storage(); const row=s.mode==="remote" ? (await s.client.execute({sql,args:clean(params)})).rows[0] : s.db.prepare(sql).get(...clean(params)); return row ? ({...row} as T) : undefined; }
+export async function all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): Promise<T[]> { const s=await storage(); const rows=s.mode==="remote" ? (await s.client.execute({sql,args:clean(params)})).rows : s.db.prepare(sql).all(...clean(params)); return rows.map((r:any)=>({...r})) as T[]; }
+export async function run(sql: string, ...params: unknown[]): Promise<any> { const s=await storage(); return s.mode==="remote" ? s.client.execute({sql,args:clean(params)}) : s.db.prepare(sql).run(...clean(params)); }
+export function uid(prefix = ""): string { return prefix + crypto.randomUUID().replace(/-/g, "").slice(0, 20); }
+export function nowIso(): string { return new Date().toISOString(); }
+export function dateKey(d: Date = new Date()): string { return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; }
+export function addDays(date: string,n:number): string { const d=new Date(date+"T12:00:00"); d.setDate(d.getDate()+n); return dateKey(d); }
+export function daysBetween(a:string,b:string):number { return Math.round((new Date(b+"T12:00:00").getTime()-new Date(a+"T12:00:00").getTime())/86400000); }
+export function parseJson<T>(value:string|null|undefined,fallback:T):T { if(!value)return fallback; try{return JSON.parse(value) as T;}catch{return fallback;} }

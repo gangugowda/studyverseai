@@ -23,14 +23,14 @@ export default async function AnalyticsPage() {
   const { user, profile } = await requireOnboarded();
   const today = dateKey();
   const from30 = new Date(Date.now() - 29 * 86400000).toISOString();
-  const focus = all<FocusSession>("SELECT * FROM focus_sessions WHERE user_id = ? AND started_at >= ? ORDER BY started_at ASC", user.id, from30);
-  const quizzes = all<QuizAttempt>("SELECT * FROM quiz_attempts WHERE user_id = ? ORDER BY created_at ASC LIMIT 200", user.id);
-  const tasks = all<Task>("SELECT * FROM tasks WHERE user_id = ? AND date >= ? ORDER BY date", user.id, addDays(today, -13));
-  const formulas = all<FormulaRow>("SELECT formula_id, reps, lapses, due_date FROM formula_progress WHERE user_id = ?", user.id);
-  const habitRows = all<HabitRow>("SELECT habit, date, value FROM habit_logs WHERE user_id = ? AND date >= ?", user.id, addDays(today, -13));
-  const achievements = all<{ key: string; earned_at: string }>("SELECT key, earned_at FROM achievements WHERE user_id = ? ORDER BY earned_at DESC", user.id);
-  const notesCount = all<{ user_id: string }>("SELECT user_id FROM notes WHERE user_id = ?", user.id).length;
-  const materialsCount = all<{ user_id: string }>("SELECT user_id FROM materials WHERE user_id = ?", user.id).length;
+  const focus = await all<FocusSession>("SELECT * FROM focus_sessions WHERE user_id = ? AND started_at >= ? ORDER BY started_at ASC", user.id, from30);
+  const quizzes = await all<QuizAttempt>("SELECT * FROM quiz_attempts WHERE user_id = ? ORDER BY created_at ASC LIMIT 200", user.id);
+  const tasks = await all<Task>("SELECT * FROM tasks WHERE user_id = ? AND date >= ? ORDER BY date", user.id, addDays(today, -13));
+  const formulas = await all<FormulaRow>("SELECT formula_id, reps, lapses, due_date FROM formula_progress WHERE user_id = ?", user.id);
+  const habitRows = await all<HabitRow>("SELECT habit, date, value FROM habit_logs WHERE user_id = ? AND date >= ?", user.id, addDays(today, -13));
+  const achievements = await all<{ key: string; earned_at: string }>("SELECT key, earned_at FROM achievements WHERE user_id = ? ORDER BY earned_at DESC", user.id);
+  const notesCount = (await all<{ user_id: string }>("SELECT user_id FROM notes WHERE user_id = ?", user.id)).length;
+  const materialsCount = (await all<{ user_id: string }>("SELECT user_id FROM materials WHERE user_id = ?", user.id)).length;
 
   const lp = levelProgress(profile.xp);
   const focusByDay = new Map<string, number>();

@@ -24,13 +24,13 @@ export default async function DashboardPage() {
   const { user, profile } = await requireOnboarded();
   const today = dateKey();
   const weekAgo = addDays(today, -6);
-  const tasks = all<Task>("SELECT * FROM tasks WHERE user_id = ? AND date = ? ORDER BY start_min", user.id, today);
-  const exams = all<Exam>("SELECT * FROM exams WHERE user_id = ? AND date >= ? ORDER BY date ASC LIMIT 4", user.id, today);
-  const focusRows = all<FocusSession>("SELECT * FROM focus_sessions WHERE user_id = ? AND started_at >= ? ORDER BY started_at DESC", user.id, new Date(Date.now() - 7 * 86400000).toISOString());
-  const attempts = all<QuizAttempt>("SELECT * FROM quiz_attempts WHERE user_id = ? ORDER BY created_at DESC LIMIT 5", user.id);
-  const achievedRows = all<{ key: string; earned_at: string }>("SELECT key, earned_at FROM achievements WHERE user_id = ? ORDER BY earned_at DESC LIMIT 6", user.id);
-  const habits = all<{ habit: string; date: string; value: number }>("SELECT habit, date, value FROM habit_logs WHERE user_id = ? AND date >= ?", user.id, weekAgo);
-  const due = dueRevisionCount(user.id);
+  const tasks = await all<Task>("SELECT * FROM tasks WHERE user_id = ? AND date = ? ORDER BY start_min", user.id, today);
+  const exams = await all<Exam>("SELECT * FROM exams WHERE user_id = ? AND date >= ? ORDER BY date ASC LIMIT 4", user.id, today);
+  const focusRows = await all<FocusSession>("SELECT * FROM focus_sessions WHERE user_id = ? AND started_at >= ? ORDER BY started_at DESC", user.id, new Date(Date.now() - 7 * 86400000).toISOString());
+  const attempts = await all<QuizAttempt>("SELECT * FROM quiz_attempts WHERE user_id = ? ORDER BY created_at DESC LIMIT 5", user.id);
+  const achievedRows = await all<{ key: string; earned_at: string }>("SELECT key, earned_at FROM achievements WHERE user_id = ? ORDER BY earned_at DESC LIMIT 6", user.id);
+  const habits = await all<{ habit: string; date: string; value: number }>("SELECT habit, date, value FROM habit_logs WHERE user_id = ? AND date >= ?", user.id, weekAgo);
+  const due = await dueRevisionCount(user.id);
   const weak = parseJson<string[]>(profile.weak_subjects, []);
   const lp = levelProgress(profile.xp);
   const ai = aiStatus();
@@ -48,7 +48,8 @@ export default async function DashboardPage() {
   });
 
   const lifeProblem = LIFE_PROBLEMS[dayOfYear() % LIFE_PROBLEMS.length];
-  const lifeDone = all<LifeTask>("SELECT * FROM life_tasks WHERE user_id = ? AND problem = ? AND date = ?", user.id, lifeProblem.key, today).some((t) => t.done);
+  const lifeRows = await all<LifeTask>("SELECT * FROM life_tasks WHERE user_id = ? AND problem = ? AND date = ?", user.id, lifeProblem.key, today);
+  const lifeDone = lifeRows.some((t) => t.done);
 
   const nearestExam = exams[0];
   const suggestions: { icon: React.ComponentType<{ className?: string }>; text: string; href: string; cta: string }[] = [];
